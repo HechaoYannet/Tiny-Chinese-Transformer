@@ -98,7 +98,7 @@ def main():
     batch_size = 32
     n_embd = 256
     n_heads = 4
-    n_layers = 4
+    n_layers = 8
     learning_rate = 3e-4
     val_split = 0.05               # 验证集比例
     target_epochs = args_cli.epochs  # 目标总轮数
@@ -288,7 +288,8 @@ def main():
 
             if tqdm is not None and isinstance(pbar, tqdm):
                 lr_now = optimizer.param_groups[0]["lr"]
-                pbar.set_postfix(loss=f"{loss_val:.4f}", lr=f"{lr_now:.2e}")
+                mem_mb = torch.cuda.memory_allocated() / 1024**2
+                pbar.set_postfix(loss=f"{loss_val:.4f}", lr=f"{lr_now:.2e}", vram=f"{mem_mb:.0f}MB")
 
             if global_step % log_interval == 0:
                 avg_recent = epoch_loss / batch_count
@@ -303,7 +304,10 @@ def main():
         # 验证集评估
         if len(val_loader) > 0:
             val_loss = evaluate(model, val_loader, criterion, device)
-            print(f"    Val loss = {val_loss:.4f}")
+            peak_mb = torch.cuda.max_memory_allocated() / 1024**2
+            cur_mb = torch.cuda.memory_allocated() / 1024**2
+            print(f"    Val loss = {val_loss:.4f}  |  VRAM: {cur_mb:.0f}MB / peak {peak_mb:.0f}MB")
+            torch.cuda.reset_peak_memory_stats()
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
                 best_path = save_dir / "transformer_best.pth"
