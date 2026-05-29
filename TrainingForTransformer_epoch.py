@@ -25,7 +25,7 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, random_split
 
 from TransformsFor4060 import Transformer, TransformerLM
-from DataLoader import TextDataset, EOS_CHAR
+from DataLoader import TextDataset, build_vocab, encode_text, EOS_CHAR
 
 try:
     from tqdm.auto import tqdm
@@ -41,25 +41,25 @@ def count_parameters(model):
 
 
 @torch.no_grad()
-def generate_sample(model, dataset, device, prompt="今天", max_new_tokens=120):
+def generate_sample(model, block_size, device, idx_to_char, char_to_idx, prompt="今天", max_new_tokens=120):
     """从给定 prompt 出发，用模型生成一段文本"""
     model.eval()
 
-    ids = [dataset.char_to_idx[ch] for ch in prompt if ch in dataset.char_to_idx]
+    ids = [char_to_idx[ch] for ch in prompt if ch in char_to_idx]
     if not ids:
         ids = [0]
 
     idx = torch.tensor([ids], dtype=torch.long, device=device)
 
     for _ in range(max_new_tokens):
-        idx_cond = idx[:, -dataset.block_size:]
+        idx_cond = idx[:, -block_size:]
         logits = model(idx_cond)
         logits = logits[:, -1, :]
         probs = torch.softmax(logits, dim=-1)
         next_id = torch.multinomial(probs, num_samples=1)
         idx = torch.cat([idx, next_id], dim=1)
 
-    text = "".join(dataset.idx_to_char[int(i)] for i in idx[0].tolist())
+    text = "".join(idx_to_char.get(int(i), "") for i in idx[0].tolist())
     model.train()
     return text
 
@@ -94,7 +94,7 @@ def main():
     args_cli = parser.parse_args()
 
     # ---------- 超参数 ----------
-    block_size = 128
+    block_size = 256
     batch_size = 32
     n_embd = 256
     n_heads = 4
@@ -125,11 +125,17 @@ def main():
     for p in txt_files:
         print(f"  - {p.name}")
 
-    # 合并所有训练文本
+    # 合并所有训练文本 + EOS 标记
     all_text = ""
     for p in txt_files:
         all_text += p.read_text(encoding="utf-8") + "\n" + EOS_CHAR
     print(f"Total text length: {len(all_text)} characters (including EOS markers)")
+
+    # 构建字符级词表
+    vocab, char_to_idx, idx_to_char = build_vocab(all_text)
+    vocab_size = len(vocab)
+    all_ids = encode_text(all_text, char_to_idx)
+    print(f"Vocab size: {vocab_size}, tokens: {len(all_ids)}")
 
     # ---------- 设备 ----------
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -138,8 +144,7 @@ def main():
         print(f"GPU: {torch.cuda.get_device_name(0)}")
 
     # ---------- 数据集 & DataLoader ----------
-    full_dataset = TextDataset(all_text, block_size)
-    vocab_size = len(full_dataset.vocab)
+    full_dataset = TextDataset(all_ids, block_size)
 
     # 划分训练集 / 验证集
     val_size = int(len(full_dataset) * val_split)
@@ -307,7 +312,7 @@ def main():
 
         # 定期生成样本
         if epoch % sample_epochs == 0:
-            sample = generate_sample(model, full_dataset, device, prompt="今天", max_new_tokens=120)
+            sample = generate_sample(model, block_size, device, idx_to_char, char_to_idx, prompt="今天", max_new_tokens=120)
             print("\n  ===== sample =====")
             print("  " + sample.replace("\n", "\n  "))
             print("  ==================\n")

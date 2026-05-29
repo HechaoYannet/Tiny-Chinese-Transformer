@@ -38,13 +38,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from DataLoader import TextDataset, EOS_CHAR
+from DataLoader import TextDataset, build_vocab, EOS_CHAR
 from TransformsFor4060 import Transformer
 
 
 # 这些默认超参数必须和 TrainingForTransformer_epoch.py 训练时保持一致。
 # checkpoint 只保存了权重，没有保存完整配置，所以推理时需要重新创建同结构模型。
-DEFAULT_BLOCK_SIZE = 128
+DEFAULT_BLOCK_SIZE = 256
 DEFAULT_N_HEADS = 4
 DEFAULT_N_LAYERS = 4
 DEFAULT_N_EMBD = 256
@@ -52,6 +52,7 @@ DEFAULT_N_EMBD = 256
 DEFAULT_DATA_DIR = PROJECT_ROOT / "TrainingData"
 DEFAULT_CHECKPOINT = PROJECT_ROOT / "checkpoints" / "transformer_best.pth"
 EXPERIMENT_DIR = PROJECT_ROOT / "experiment"
+TOKENIZER_MODEL = PROJECT_ROOT / "tokenizer.model"
 
 
 def parse_args():
@@ -74,7 +75,7 @@ def parse_args():
 
 
 def read_training_text(data_dir):
-    """按训练脚本相同方式合并所有 .txt 文件，以重建完全一致的字符表。"""
+    """按训练脚本相同方式合并所有 .txt 文件，重建字符表。"""
     if not data_dir.exists():
         raise FileNotFoundError(f"Training data folder not found: {data_dir}")
 
@@ -82,8 +83,6 @@ def read_training_text(data_dir):
     if not txt_files:
         raise FileNotFoundError(f"No .txt files found in: {data_dir}")
 
-    # TrainingForTransformer_epoch.py 中也是按排序后的文件列表逐个 read_text，
-    # 并在每个文件后额外加一个换行符。这里保持完全一致。
     all_text = ""
     for path in txt_files:
         all_text += path.read_text(encoding="utf-8") + "\n" + EOS_CHAR
@@ -100,35 +99,25 @@ def clean_state_dict(state_dict):
     return cleaned
 
 
-def load_model(args, dataset, device):
+def load_model(args, vocab_size, device):
     """创建模型并加载 checkpoint。"""
     if not args.checkpoint.exists():
         raise FileNotFoundError(f"Checkpoint not found: {args.checkpoint}")
 
     checkpoint = torch.load(args.checkpoint, map_location=device)
 
-    # 兼容两种常见保存格式：
-    #   1. torch.save(model.state_dict(), path)
-    #   2. torch.save({"model_state_dict": model.state_dict(), ...}, path)
     if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
         state_dict = checkpoint["model_state_dict"]
     else:
         state_dict = checkpoint
     state_dict = clean_state_dict(state_dict)
 
-    vocab_size = len(dataset.vocab)
-
-    # checkpoint 的 embedding 第一维就是训练时的 vocab_size。
-    # 如果这里和当前 TrainingData 重建出的 vocab_size 不一致，通常说明：
-    #   1. 训练后增删/修改了 TrainingData 里的文本；
-    #   2. 或者正在加载另一次训练产生的 checkpoint。
     ckpt_vocab_size = state_dict["token_embedding.weight"].shape[0]
     if ckpt_vocab_size != vocab_size:
         raise ValueError(
             f"Vocab size mismatch: checkpoint has {ckpt_vocab_size}, "
-            f"but current TrainingData builds {vocab_size}. "
-            "Use the exact same training text files as the checkpoint, "
-            "or save/load vocab metadata during training."
+            f"but TrainingData builds {vocab_size}. "
+            "Use the exact same training text files as the checkpoint."
         )
 
     model = Transformer(
@@ -138,24 +127,14 @@ def load_model(args, dataset, device):
         n_layers=args.n_layers,
     ).to(device)
 
-    try:
-        model.load_state_dict(state_dict)
-    except RuntimeError as exc:
-        raise RuntimeError(
-            "Failed to load checkpoint. Please check that --n_embd, --n_heads, "
-            "--n_layers, and --block_size match the training script."
-        ) from exc
-
+    model.load_state_dict(state_dict)
     model.eval()
     return model
 
 
-def encode_prompt(prompt, dataset):
-    """把 prompt 中模型认识的字符转成 token id；不认识的字符会被跳过。"""
-    ids = [dataset.char_to_idx[ch] for ch in prompt if ch in dataset.char_to_idx]
-
-    # 如果 prompt 里没有任何字符出现在训练词表里，就用 id=0 作为起点。
-    # 这样脚本不会直接崩掉，但生成内容会更随机。
+def encode_prompt(prompt, char_to_idx):
+    """把 prompt 中转成 token ID 列表。"""
+    ids = [char_to_idx[ch] for ch in prompt if ch in char_to_idx]
     if not ids:
         print("Warning: prompt has no known characters; falling back to token id 0.")
         ids = [0]
@@ -183,21 +162,22 @@ def sample_next_id(logits, temperature, top_k):
 
 
 @torch.no_grad()
-def generate_text(model, dataset, device, prompt, max_new_tokens, temperature, top_k):
-    """自回归生成文本：每次预测 1 个新字符，再把它接回输入继续预测。"""
-    ids = encode_prompt(prompt, dataset)
+def generate_text(model, device, prompt, char_to_idx, idx_to_char, max_new_tokens, temperature, top_k):
+    """自回归生成文本，检测 EOS 停止。"""
+    ids = encode_prompt(prompt, char_to_idx)
     idx = torch.tensor([ids], dtype=torch.long, device=device)
+    eos_id = char_to_idx.get(EOS_CHAR, -1)
 
     for _ in range(max_new_tokens):
-        idx_cond = idx[:, -dataset.block_size:]
+        idx_cond = idx[:, -DEFAULT_BLOCK_SIZE:]
         logits = model(idx_cond)
         last_logits = logits[:, -1, :]
         next_id = sample_next_id(last_logits, temperature=temperature, top_k=top_k)
         idx = torch.cat([idx, next_id], dim=1)
-        if next_id.item() == dataset.char_to_idx.get(EOS_CHAR, -1):
+        if next_id.item() == eos_id:
             break
 
-    output = "".join(dataset.idx_to_char[int(i)] for i in idx[0].tolist())
+    output = "".join(idx_to_char.get(int(i), "") for i in idx[0].tolist())
     return output.replace(EOS_CHAR, "")
 
 
@@ -236,11 +216,12 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     text = read_training_text(args.data_dir)
-    dataset = TextDataset(text, args.block_size)
-    model = load_model(args, dataset, device)
+    vocab, char_to_idx, idx_to_char = build_vocab(text)
+    model = load_model(args, len(vocab), device)
 
     print(f"Device: {device}")
     print(f"Checkpoint: {args.checkpoint}")
+    print(f"Vocab size: {len(vocab)}")
 
     if args.interactive:
         print("Interactive mode. 输入空行或 Ctrl-D 退出。")
@@ -256,9 +237,10 @@ def main():
 
             generated = generate_text(
                 model=model,
-                dataset=dataset,
                 device=device,
                 prompt=prompt,
+                char_to_idx=char_to_idx,
+                idx_to_char=idx_to_char,
                 max_new_tokens=args.max_new_tokens,
                 temperature=args.temperature,
                 top_k=args.top_k,
@@ -277,9 +259,10 @@ def main():
 
     generated = generate_text(
         model=model,
-        dataset=dataset,
         device=device,
         prompt=args.prompt,
+        char_to_idx=char_to_idx,
+        idx_to_char=idx_to_char,
         max_new_tokens=args.max_new_tokens,
         temperature=args.temperature,
         top_k=args.top_k,

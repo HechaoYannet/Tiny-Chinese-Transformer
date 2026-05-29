@@ -14,7 +14,7 @@ import math
 n_embd = 256
 n_heads = 4
 n_layers = 4
-block_size = 128
+block_size = 256
 batch_size = 32
 learning_rate = 3e-4
 max_iters = 5000
