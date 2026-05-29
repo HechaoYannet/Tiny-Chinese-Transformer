@@ -25,6 +25,8 @@
 
 import argparse
 import sys
+import re
+from datetime import datetime
 from pathlib import Path
 
 import torch
@@ -32,12 +34,12 @@ import torch
 # 本文件路径：/home/song_eason/Transformers/generate.py
 # PROJECT_ROOT 应该是 /home/song_eason，这样才能用 python -m Transformers.generate
 # 的包导入方式稳定找到 Transformers 目录。
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from Transformers.DataLoader import TextDataset
-from Transformers.TransformsFor4060 import Transformer
+from DataLoader import TextDataset, EOS_CHAR
+from TransformsFor4060 import Transformer
 
 
 # 这些默认超参数必须和 TrainingForTransformer_epoch.py 训练时保持一致。
@@ -47,8 +49,9 @@ DEFAULT_N_HEADS = 4
 DEFAULT_N_LAYERS = 4
 DEFAULT_N_EMBD = 256
 
-DEFAULT_DATA_DIR = PROJECT_ROOT / "Transformers" / "TrainingData"
-DEFAULT_CHECKPOINT = PROJECT_ROOT / "Transformers" / "checkpoints" / "transformer_best.pth"
+DEFAULT_DATA_DIR = PROJECT_ROOT / "TrainingData"
+DEFAULT_CHECKPOINT = PROJECT_ROOT / "checkpoints" / "transformer_best.pth"
+EXPERIMENT_DIR = PROJECT_ROOT / "experiment"
 
 
 def parse_args():
@@ -66,6 +69,7 @@ def parse_args():
     parser.add_argument("--top_k", type=int, default=40, help="只从概率最高的 k 个字符中采样；设为 0 表示不限制。")
     parser.add_argument("--seed", type=int, default=None, help="随机种子；设置后可复现同样的生成结果。")
     parser.add_argument("--interactive", action="store_true", help="进入连续交互模式，可以反复输入 prompt。")
+    parser.add_argument("--no-save", action="store_true", help="不保存生成结果到 experiment 目录。")
     return parser.parse_args()
 
 
@@ -82,7 +86,7 @@ def read_training_text(data_dir):
     # 并在每个文件后额外加一个换行符。这里保持完全一致。
     all_text = ""
     for path in txt_files:
-        all_text += path.read_text(encoding="utf-8") + "\n"
+        all_text += path.read_text(encoding="utf-8") + "\n" + EOS_CHAR
     return all_text
 
 
@@ -185,17 +189,40 @@ def generate_text(model, dataset, device, prompt, max_new_tokens, temperature, t
     idx = torch.tensor([ids], dtype=torch.long, device=device)
 
     for _ in range(max_new_tokens):
-        # 模型训练时最长只看 block_size 个字符；生成时也只把最近的上下文喂给模型。
         idx_cond = idx[:, -dataset.block_size:]
-
-        # logits 形状是 (B, T, vocab_size)，这里只需要最后一个位置的预测结果。
         logits = model(idx_cond)
         last_logits = logits[:, -1, :]
-
         next_id = sample_next_id(last_logits, temperature=temperature, top_k=top_k)
         idx = torch.cat([idx, next_id], dim=1)
+        if next_id.item() == dataset.char_to_idx.get(EOS_CHAR, -1):
+            break
 
-    return "".join(dataset.idx_to_char[int(token_id)] for token_id in idx[0].tolist())
+    output = "".join(dataset.idx_to_char[int(i)] for i in idx[0].tolist())
+    return output.replace(EOS_CHAR, "")
+
+
+def save_generation(prompt, generated, args):
+    """将生成结果保存到 experiment 目录。"""
+    EXPERIMENT_DIR.mkdir(exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    safe_prompt = re.sub(r'[\\/:*?"<>|\s]', '_', prompt)[:30]
+    filename = f"{timestamp}_{safe_prompt}.txt"
+    filepath = EXPERIMENT_DIR / filename
+
+    checkpoint_name = args.checkpoint.name if args.checkpoint else "unknown"
+    content = (
+        f"# Generation Record\n"
+        f"# Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"# Checkpoint: {checkpoint_name}\n"
+        f"# Temperature: {args.temperature}\n"
+        f"# Top-k: {args.top_k}\n"
+        f"# Max new tokens: {args.max_new_tokens}\n"
+        f"# Seed: {args.seed}\n"
+        f"# Prompt: {prompt}\n\n"
+        f"{generated}\n"
+    )
+    filepath.write_text(content, encoding="utf-8")
+    print(f"[Saved] {filepath}")
 
 
 def main():
@@ -239,6 +266,8 @@ def main():
 
             print("=" * 60)
             print(generated)
+            if not args.no_save:
+                save_generation(prompt, generated, args)
         return
 
     if args.prompt is None:
@@ -259,6 +288,8 @@ def main():
     print(f"Prompt: {args.prompt}")
     print("=" * 60)
     print(generated)
+    if not args.no_save:
+        save_generation(args.prompt, generated, args)
 
 
 if __name__ == "__main__":

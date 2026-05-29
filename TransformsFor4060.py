@@ -111,7 +111,7 @@ class FeedForward(nn.Module):
         self.fc2 = nn.Linear(hidden_dim, n_embd)
 
     def forward(self, x):
-        x = F.relu(self.fc1(x))  # (B, T, hidden_dim)
+        x = F.gelu(self.fc1(x))  # (B, T, hidden_dim)
         x = self.fc2(x)  # (B, T, n_embd)
         return x
     # 这个类实现了一个前馈神经网络，包含两个线性层和一个ReLU激活函数。

@@ -1,6 +1,8 @@
 # 在这个py中，主要执行就是定义一个数据加载器来加载训练数据，进行预处理，
 # 并将其转换为适合Transformer模型输入的格式。
 
+EOS_CHAR = ''  # 私有区字符，不会出现在正常文本中，用于标记段落结束
+
 import torch
 from torch.utils.data import Dataset, DataLoader
 class TextDataset(Dataset):

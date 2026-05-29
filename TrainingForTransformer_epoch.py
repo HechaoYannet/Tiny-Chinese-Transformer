@@ -10,12 +10,13 @@ TrainingForTransformer_epoch.py
   6. 增加学习率调度（CosineAnnealing）
 """
 
+import argparse
 import os
 import sys
 from pathlib import Path
 
 # ---------- 修正项目根目录 ----------
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import torch
@@ -23,8 +24,8 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader, random_split
 
-from Transformers.TransformsFor4060 import Transformer, TransformerLM
-from Transformers.DataLoader import TextDataset
+from TransformsFor4060 import Transformer, TransformerLM
+from DataLoader import TextDataset, EOS_CHAR
 
 try:
     from tqdm.auto import tqdm
@@ -86,6 +87,12 @@ def evaluate(model, dataloader, criterion, device, max_batches=20):
 # ======================== 主函数 ========================
 
 def main():
+    parser = argparse.ArgumentParser(description="Train the Tiny Chinese Transformer.")
+    parser.add_argument("--epochs", type=int, default=3, help="训练总轮数（从零训练时）或目标轮数（续训时）")
+    parser.add_argument("--resume", type=str, default=None, help="从指定 checkpoint 续训")
+    parser.add_argument("--start-epoch", type=int, default=0, help="续训时的起始 epoch（仅模型权重 checkpoint 需要手动指定）")
+    args_cli = parser.parse_args()
+
     # ---------- 超参数 ----------
     block_size = 128
     batch_size = 32
@@ -93,14 +100,14 @@ def main():
     n_heads = 4
     n_layers = 4
     learning_rate = 3e-4
-    num_epochs = 20                # 训练轮数
     val_split = 0.05               # 验证集比例
+    target_epochs = args_cli.epochs  # 目标总轮数
     log_interval = 50              # 每 N 步输出一次 loss
     sample_epochs = 2              # 每 N 个 epoch 生成一次样本
-    save_epochs = 2                # 每 N 个 epoch 保存一次 checkpoint
+    save_epochs = 1                # 每 N 个 epoch 保存一次 checkpoint（续训时每 epoch 存）
 
     # ---------- 路径准备 ----------
-    data_dir = PROJECT_ROOT / "Transformers" / "TrainingData"
+    data_dir = PROJECT_ROOT / "TrainingData"
     # 保存目录放在 Transformers 目录下，便于 WSL/Windows 访问
     save_dir = Path(__file__).resolve().parent / "checkpoints"
     save_dir.mkdir(exist_ok=True)
@@ -121,8 +128,8 @@ def main():
     # 合并所有训练文本
     all_text = ""
     for p in txt_files:
-        all_text += p.read_text(encoding="utf-8") + "\n"
-    print(f"Total text length: {len(all_text)} characters")
+        all_text += p.read_text(encoding="utf-8") + "\n" + EOS_CHAR
+    print(f"Total text length: {len(all_text)} characters (including EOS markers)")
 
     # ---------- 设备 ----------
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -160,49 +167,89 @@ def main():
         drop_last=True,
     )
 
-    steps_per_epoch = len(train_loader)
-    total_steps = steps_per_epoch * num_epochs
+    total_steps_per_epoch = len(train_loader)
 
     print(f"Vocab size:          {vocab_size}")
     print(f"Train samples:       {train_size}")
     print(f"Val samples:         {val_size}")
-    print(f"Steps per epoch:     {steps_per_epoch}")
-    print(f"Num epochs:          {num_epochs}")
-    print(f"Total train steps:   {total_steps}")
+    print(f"Steps per epoch:     {total_steps_per_epoch}")
+    print(f"Target epochs:       {target_epochs}")
 
     # ---------- 模型 ----------
     model = Transformer(vocab_size, n_embd, n_heads, n_layers).to(device)
-    # 也可用 torch.compile 加速（PyTorch >= 2.0）
-    if hasattr(torch, 'compile'):
-        model = torch.compile(model)
-
     print(f"Trainable params:    {count_parameters(model) / 1e6:.2f} M")
 
     # ---------- 优化器 & 调度器 & 损失函数 ----------
+    total_steps = total_steps_per_epoch * target_epochs
     optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.1)
-    # 优化器使用 AdamW，带权重衰减有助于正则化
-    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_steps, eta_min=1e-5)
-    # 这里使得学习率在训练过程中逐渐降低，帮助模型更好地收敛
-    criterion = nn.CrossEntropyLoss()
-    # 交叉熵损失适用于语言建模任务
+
+    # LR Warmup + CosineAnnealing
+    warmup_steps = min(500, total_steps // 10)
+    warmup = optim.lr_scheduler.LinearLR(optimizer, start_factor=0.01, total_iters=warmup_steps)
+    cosine = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_steps - warmup_steps, eta_min=1e-5)
+    scheduler = optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[warmup_steps])
+
+    # Label Smoothing 缓解过拟合
+    criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
+
+    # AMP 混合精度
+    scaler = torch.amp.GradScaler('cuda') if device.type == 'cuda' else None
 
     # ---------- 训练状态 ----------
     model.train()
+    start_epoch = 1
     global_step = 0
     best_val_loss = float("inf")
 
+    # ---------- 续训逻辑 ----------
+    if args_cli.resume:
+        resume_path = Path(args_cli.resume)
+        if not resume_path.exists():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+        print(f"\nResuming from: {resume_path}")
+        ckpt = torch.load(resume_path, map_location=device)
+
+        if "model_state_dict" in ckpt:
+            # 完整 checkpoint：恢复模型 + 优化器 + 调度器
+            model.load_state_dict(ckpt["model_state_dict"])
+            optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+            scheduler.load_state_dict(ckpt["scheduler_state_dict"])
+            start_epoch = ckpt["epoch"] + 1
+            global_step = ckpt["global_step"]
+            best_val_loss = ckpt.get("best_val_loss", float("inf"))
+            print(f"  [Full checkpoint] Loaded epoch {ckpt['epoch']}, step {global_step}")
+        elif "token_embedding.weight" in ckpt:
+            # 仅模型权重：加载权重，优化器/调度器从指定 epoch 重新开始
+            model.load_state_dict(ckpt)
+            if args_cli.start_epoch > 0:
+                start_epoch = args_cli.start_epoch
+            else:
+                # 从文件名推测：transformer_epoch_NNN.pth
+                import re
+                m = re.search(r'epoch_(\d+)', str(resume_path))
+                start_epoch = int(m.group(1)) if m else 1
+            steps_done = total_steps_per_epoch * (start_epoch - 1)
+            for _ in range(steps_done):
+                scheduler.step()
+            global_step = steps_done
+            best_val_loss = float("inf")
+            print(f"  [Model-only] Loaded weights, restarting optimizer from epoch {start_epoch}")
+        else:
+            raise ValueError("Unknown checkpoint format")
+        print(f"  Starting from epoch {start_epoch}, step {global_step}, best_val_loss {best_val_loss:.4f}")
+
     print(f"\n{'='*50}")
-    print(f"Start training for {num_epochs} epochs")
+    print(f"Start training: epoch {start_epoch} → {target_epochs}")
+    print(f"Total steps: {total_steps} (current: {global_step})")
     print(f"{'='*50}\n")
 
     # ---------- Epoch 循环 ----------
-    for epoch in range(1, num_epochs + 1):
+    for epoch in range(start_epoch, target_epochs + 1):
         epoch_loss = 0.0
         batch_count = 0
 
-        # 每个 epoch 一个进度条
         if tqdm is not None:
-            pbar = tqdm(train_loader, desc=f"Epoch {epoch:3d}/{num_epochs}", dynamic_ncols=True, leave=True)
+            pbar = tqdm(train_loader, desc=f"Epoch {epoch:3d}/{target_epochs}", dynamic_ncols=True, leave=True)
         else:
             pbar = train_loader
 
@@ -213,32 +260,40 @@ def main():
             targets = targets.to(device, non_blocking=True)
 
             optimizer.zero_grad(set_to_none=True)
-            outputs = model(inputs)
-            loss = criterion(outputs.reshape(-1, outputs.size(-1)), targets.reshape(-1))
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+            if scaler is not None:
+                with torch.amp.autocast('cuda'):
+                    outputs = model(inputs)
+                    loss = criterion(outputs.reshape(-1, outputs.size(-1)), targets.reshape(-1))
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                outputs = model(inputs)
+                loss = criterion(outputs.reshape(-1, outputs.size(-1)), targets.reshape(-1))
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
             scheduler.step()
 
             loss_val = loss.item()
             epoch_loss += loss_val
             batch_count += 1
 
-            # 更新进度条显示
             if tqdm is not None and isinstance(pbar, tqdm):
                 lr_now = optimizer.param_groups[0]["lr"]
                 pbar.set_postfix(loss=f"{loss_val:.4f}", lr=f"{lr_now:.2e}")
 
-            # 每隔 log_interval 步输出详细信息
             if global_step % log_interval == 0:
                 avg_recent = epoch_loss / batch_count
                 lr_now = optimizer.param_groups[0]["lr"]
-                print(f"  Step {global_step:6d} | Epoch {epoch:3d}/{num_epochs} | "
+                print(f"  Step {global_step:6d} | Epoch {epoch:3d}/{target_epochs} | "
                       f"loss = {avg_recent:.4f} | lr = {lr_now:.2e}")
 
         # ---- 每个 epoch 结束后的处理 ----
         avg_epoch_loss = epoch_loss / max(batch_count, 1)
-        print(f"\n>>> Epoch {epoch:3d}/{num_epochs} finished, avg loss = {avg_epoch_loss:.4f}")
+        print(f"\n>>> Epoch {epoch:3d}/{target_epochs} finished, avg loss = {avg_epoch_loss:.4f}")
 
         # 验证集评估
         if len(val_loader) > 0:
@@ -257,13 +312,21 @@ def main():
             print("  " + sample.replace("\n", "\n  "))
             print("  ==================\n")
 
-        # 定期保存 checkpoint
-        if epoch % save_epochs == 0:
-            ckpt_path = save_dir / f"transformer_epoch_{epoch:03d}.pth"
-            torch.save(model.state_dict(), ckpt_path)
-            print(f"  Checkpoint saved: {ckpt_path}")
+        # 保存完整 checkpoint（含优化器、调度器状态，支持续训）
+        full_ckpt_path = save_dir / f"transformer_epoch_{epoch:03d}.pth"
+        torch.save({
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "scheduler_state_dict": scheduler.state_dict(),
+            "epoch": epoch,
+            "global_step": global_step,
+            "best_val_loss": best_val_loss,
+            "vocab_size": vocab_size,
+            "target_epochs": target_epochs,
+        }, full_ckpt_path)
+        print(f"  Checkpoint saved: {full_ckpt_path}")
 
-        print()  # 空行分隔 epoch
+        print()
 
     # ---------- 训练完成 ----------
     final_path = save_dir / "transformer_model.pth"
