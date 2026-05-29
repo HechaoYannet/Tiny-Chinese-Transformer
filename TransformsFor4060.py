@@ -90,19 +90,14 @@ class MultiHeadSelfAttention(nn.Module):
     def forward(self, x):
         B, T, C = x.size()
         qkv = self.qkv_proj(x)  # (B, T, 3 * n_embd)
-        qkv = qkv.view(B, T, self.n_heads, 3 * self.head_dim).permute(0, 2, 1, 3)  # (B, n_heads, T, head_dim)
-        q, k, v = qkv.chunk(3, dim=-1)  # 各自的形状都是 (B, n_heads, T, head_dim)
+        qkv = qkv.view(B, T, self.n_heads, 3 * self.head_dim).permute(0, 2, 1, 3)  # (B, n_heads, T, 3*head_dim)
+        q, k, v = qkv.chunk(3, dim=-1)  # each (B, n_heads, T, head_dim)
 
-        attn_weights = torch.matmul(q, k.transpose(-2, -1)) / math.sqrt(self.head_dim)  # (B, n_heads, T, T)
-        causal_mask = torch.tril(torch.ones(T, T, device=x.device, dtype=torch.bool))
-        attn_weights = attn_weights.masked_fill(~causal_mask, float("-inf"))
-        attn_weights = F.softmax(attn_weights, dim=-1)  # (B, n_heads, T, T)
-
-        attn_output = torch.matmul(attn_weights, v)  # (B, n_heads, T, head_dim)
+        # Flash Attention via PyTorch SDPA — auto-selects optimal kernel
+        attn_output = F.scaled_dot_product_attention(q, k, v, is_causal=True)
         attn_output = attn_output.permute(0, 2, 1, 3).contiguous().view(B, T, C)  # (B, T, n_embd)
-        output = self.out_proj(attn_output)  # (B, T, n_embd)
+        output = self.out_proj(attn_output)
         return output
-    # 这个类实现了多头自注意力机制，输入是一个张量，输出是经过注意力计算后的张量。
 
 class FeedForward(nn.Module):
     def __init__(self, n_embd, hidden_dim):
