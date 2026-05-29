@@ -100,7 +100,7 @@ def clean_state_dict(state_dict):
 
 
 def load_model(args, vocab_size, device):
-    """创建模型并加载 checkpoint。"""
+    """创建模型并加载 checkpoint——架构参数从 checkpoint 自动推断。"""
     if not args.checkpoint.exists():
         raise FileNotFoundError(f"Checkpoint not found: {args.checkpoint}")
 
@@ -112,7 +112,15 @@ def load_model(args, vocab_size, device):
         state_dict = checkpoint
     state_dict = clean_state_dict(state_dict)
 
+    # 从 checkpoint 自动推断架构参数
     ckpt_vocab_size = state_dict["token_embedding.weight"].shape[0]
+    ckpt_n_embd = state_dict["token_embedding.weight"].shape[1]
+    ckpt_n_layers = len([k for k in state_dict if k.startswith("layers.") and k.endswith(".ln1.weight")])
+    # n_heads 从 out_proj 推断: out_proj shape = (n_embd, n_heads * head_dim) = (n_embd, n_embd)
+    # 从第一个 attention 层的 qkv weight 推断: shape = (3*n_embd, n_embd), 无法直接推 n_heads
+    # 保守：用 args 中的 n_heads 或默认值
+    ckpt_n_heads = args.n_heads
+
     if ckpt_vocab_size != vocab_size:
         raise ValueError(
             f"Vocab size mismatch: checkpoint has {ckpt_vocab_size}, "
@@ -122,13 +130,14 @@ def load_model(args, vocab_size, device):
 
     model = Transformer(
         vocab_size=vocab_size,
-        n_embd=args.n_embd,
-        n_heads=args.n_heads,
-        n_layers=args.n_layers,
+        n_embd=ckpt_n_embd,
+        n_heads=ckpt_n_heads,
+        n_layers=ckpt_n_layers,
     ).to(device)
 
     model.load_state_dict(state_dict)
     model.eval()
+    print(f"Model: {ckpt_n_layers} layers, {ckpt_n_embd}d, {ckpt_n_heads} heads, {ckpt_vocab_size} vocab")
     return model
 
 
