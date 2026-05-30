@@ -352,7 +352,11 @@ def main():
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
                 best_path = save_dir / "transformer_best.pth"
-                torch.save(model.state_dict(), best_path)
+                best_ckpt = {"model_state_dict": model.state_dict()}
+                if tokenizer_path:
+                    best_ckpt["tokenizer_type"] = "bpe"
+                    best_ckpt["tokenizer_path"] = tokenizer_path
+                torch.save(best_ckpt, best_path)
                 print(f"    New best model saved: {best_path}")
 
         # 定期生成样本
