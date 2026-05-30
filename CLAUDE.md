@@ -82,11 +82,11 @@ Training optimizations: AMP mixed precision, fused AdamW, TF32 matmul (`set_floa
 
 ## Current state
 
-Training data: ~675K chars, 348 files (group chat + personal chat + Wikipedia + Lu Xun short stories). Vocab size: 4648 chars. Model: 8.77M params. VRAM: 223MB steady, 1231MB peak.
+Training data: ~93K chars, 82 files (Wikipedia + Lu Xun short stories + AI-generated essays). BPE vocab: 4000 tokens. Model: 8.77M params. VRAM: 272MB steady, 2185MB peak. Training: ~14.3 it/s, ~1.5 min/epoch (1,138 steps).
 
-WeChat data processing scripts (`scripts/process_groupchat.py`, `scripts/process_wechat.py`) convert CSV exports to anonymized training `.txt` files.
+WeChat data processing scripts (`scripts/process_groupchat.py`, `scripts/process_wechat.py`) are retained for future chat-model experiments. Current training excludes all chat data.
 
-Generation at temperature=0.6 produces coherent Lu Xun-style prose; at 0.8-0.9 produces realistic group-chat dialog. EOS stops generation. See `docs/experiment.md` and `docs/analysis_report.md` for full history.
+Generation produces Lu Xun-style prose with Wikipedia/essay influences. See `docs/experiment.md` and `docs/analysis_report.md` for full history.
 
 ## Important constraints
 

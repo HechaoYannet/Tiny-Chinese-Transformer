@@ -51,6 +51,7 @@ def train_bpe(text, output_path, vocab_size):
             add_dummy_prefix=False,
             remove_extra_whitespaces=False,
             allow_whitespace_only_pieces=False,
+            user_defined_symbols=[''],  # U+E000 作为独立 EOS token
             unk_id=0,
             bos_id=-1,
             eos_id=-1,

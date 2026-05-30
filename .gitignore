@@ -35,5 +35,9 @@ experiment/*
 # Windows metadata
 *.Zone.Identifier
 
+# Tokenizer (derived from TrainingData)
+tokenizer.model
+tokenizer.vocab
+
 # Logs
 *.log

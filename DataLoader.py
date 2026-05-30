@@ -18,9 +18,10 @@ def load_bpe_tokenizer(model_path):
     sp.Load(str(model_path))
     eos_id = sp.PieceToId(EOS_CHAR)
     if eos_id == sp.unk_id():
-        # Fallback: try encoding EOS_CHAR as IDs and take the first token
-        ids = sp.EncodeAsIds(EOS_CHAR)
-        eos_id = ids[0] if ids else sp.unk_id()
+        raise RuntimeError(
+            f"EOS_CHAR (U+E000) not found as a single token in {model_path}. "
+            "Re-train the tokenizer with user_defined_symbols=['']."
+        )
     return sp, eos_id
 
 
