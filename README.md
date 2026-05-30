@@ -1,7 +1,7 @@
 ## Quick Start
 
 ```bash
-git clone https://github.com/EasonSong208/Tiny-Chinese-Transformer.git
+git clone https://github.com/HechaoYannet/Tiny-Chinese-Transformer.git
 cd Tiny-Chinese-Transformer
 pip install -r requirements.txt
 ```
@@ -31,6 +31,7 @@ It is small enough to train on an RTX 4060, but still demonstrates important lan
 ```text
 Tiny-Chinese-Transformer/
 ├── README.md
+├── CLAUDE.md
 ├── LICENSE
 ├── requirements.txt
 ├── .gitignore
@@ -41,11 +42,18 @@ Tiny-Chinese-Transformer/
 ├── TrainingForTransformer_progress.py
 ├── TrainingForTransformer_epoch.py
 ├── generate.py
+├── process_groupchat.py
+├── process_wechat.py
 ├── experiment.md
 ├── TrainingData/
 │   └── README.md
-└── checkpoints/
-    └── README.md
+├── checkpoints/
+│   └── README.md
+└── docs/
+    ├── analysis_report.md
+    ├── analyze_checkpoints.py
+    ├── data_distribution.png
+    └── loss_curves.png
 ```
 
 其中，`TrainingData/` 用于存放训练文本，`checkpoints/` 用于保存训练得到的模型权重。
@@ -120,8 +128,8 @@ class Transformer(nn.Module)
 ```python
 n_embd = 256
 n_heads = 4
-n_layers = 4
-block_size = 128
+n_layers = 8
+block_size = 256
 batch_size = 32
 learning_rate = 3e-4
 ```
@@ -152,7 +160,7 @@ learning_rate = 3e-4
 运行方式：
 
 ```bash
-python -m Transformers.TrainingForTransformer
+python TrainingForTransformer.py
 ```
 
 注意：这个版本中 `max_iters` 实际上控制的是完整 dataloader 训练轮次，而不是单个 batch step。因此如果训练文本较长，训练时间会非常久。这个版本主要作为早期实验记录保留，不推荐作为最终训练入口。
@@ -175,7 +183,7 @@ python -m Transformers.TrainingForTransformer
 运行方式：
 
 ```bash
-python -m Transformers.TrainingForTransformer_progress
+python TrainingForTransformer.py_progress
 ```
 
 这个版本适合观察模型在训练过程中的变化，比如 loss 下降和生成文本逐渐从乱码变得通顺。
@@ -204,7 +212,7 @@ python -m Transformers.TrainingForTransformer_progress
 推荐运行方式：
 
 ```bash
-python -m Transformers.TrainingForTransformer_epoch
+python TrainingForTransformer_epoch.py
 ```
 
 这是目前最稳定、最完整的训练入口。
@@ -226,13 +234,13 @@ python -m Transformers.TrainingForTransformer_epoch
 基本运行方式：
 
 ```bash
-python -m Transformers.generate --prompt "今天" --max_new_tokens 300
+python generate.py --prompt "今天" --max_new_tokens 300
 ```
 
 指定采样参数：
 
 ```bash
-python -m Transformers.generate \
+python generate.py \
   --prompt "大学生活" \
   --max_new_tokens 300 \
   --temperature 0.8 \
@@ -242,7 +250,7 @@ python -m Transformers.generate \
 进入交互模式：
 
 ```bash
-python -m Transformers.generate --interactive
+python generate.py --interactive
 ```
 
 交互模式下可以连续输入多个 prompt，观察模型的不同生成结果。
@@ -254,7 +262,7 @@ python -m Transformers.generate --interactive
 ### 1. 克隆项目
 
 ```bash
-git clone https://github.com/EasonSong208/Tiny-Chinese-Transformer.git
+git clone https://github.com/HechaoYannet/Tiny-Chinese-Transformer.git
 cd Tiny-Chinese-Transformer
 ```
 
@@ -290,7 +298,7 @@ TrainingData/
 推荐使用当前最完整版本：
 
 ```bash
-python -m Transformers.TrainingForTransformer_epoch
+python TrainingForTransformer_epoch.py
 ```
 
 训练过程中会显示：
@@ -324,19 +332,19 @@ transformer_model.pth
 训练完成后，可以运行：
 
 ```bash
-python -m Transformers.generate --prompt "今天" --max_new_tokens 300
+python generate.py --prompt "今天" --max_new_tokens 300
 ```
 
 也可以尝试：
 
 ```bash
-python -m Transformers.generate --prompt "人工智能" --max_new_tokens 300
+python generate.py --prompt "人工智能" --max_new_tokens 300
 ```
 
 或者进入交互模式：
 
 ```bash
-python -m Transformers.generate --interactive
+python generate.py --interactive
 ```
 
 ---
@@ -351,16 +359,16 @@ mkdir -p TrainingData
 # 将若干 .txt 文本放入 TrainingData/
 
 # 2. 训练模型
-python -m Transformers.TrainingForTransformer_epoch
+python TrainingForTransformer_epoch.py
 
 # 3. 单次生成
-python -m Transformers.generate --prompt "今天" --max_new_tokens 300
+python generate.py --prompt "今天" --max_new_tokens 300
 
 # 4. 调整采样参数
-python -m Transformers.generate --prompt "大学生活" --temperature 0.8 --top_k 40 --max_new_tokens 300
+python generate.py --prompt "大学生活" --temperature 0.8 --top_k 40 --max_new_tokens 300
 
 # 5. 交互式体验
-python -m Transformers.generate --interactive
+python generate.py --interactive
 ```
 
 ---
