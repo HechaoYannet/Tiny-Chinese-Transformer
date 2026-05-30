@@ -62,8 +62,8 @@ for day, lines in sorted(all_texts.items()):
     total_chars += len(text)
     file_count += 1
 
-# 删除 CSV 目录
-shutil.rmtree(CSV_DIR, ignore_errors=True)
+# 删除 CSV 目录（默认关闭，保护源文件）
+# shutil.rmtree(CSV_DIR, ignore_errors=True)
 
 print(f"完成: {file_count} 个文件, {total_chars} 字符")
 print(f"联系人匿名映射: {ANON_MAP}")

@@ -69,8 +69,8 @@ for day, lines in sorted(grouped.items()):
     total_files += 1
     total_chars += len(text)
 
-# 清理
-shutil.rmtree(CSV_PATH.parent, ignore_errors=True)
+# 清理（默认关闭，保护源文件）
+# shutil.rmtree(CSV_PATH.parent, ignore_errors=True)
 
 print(f'完成: {total_files} 文件, {total_chars} 字符')
 print(f'发送人: {len(senders)} → {counter - 1} 个实名已匿名')
