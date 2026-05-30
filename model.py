@@ -11,15 +11,15 @@ import math
 
 
 ## 提前设定下参数量，不能太大
-n_embd = 256
-n_heads = 4
-n_layers = 4
+n_embd = 384
+n_heads = 6
+n_layers = 12
 block_size = 256
 batch_size = 32
 learning_rate = 3e-4
 max_iters = 5000
-# 这个大小是为了让模型能在我的GPU上训练，太大了就不行了
-# 256维的嵌入，4个头，4层，128的块大小，32的批量大小，3e-4的学习率，5000次迭代
+# 12层×384d≈22.7M参数，RTX 4060 8GB 可训练
+# 384维的嵌入，6个头，12层，256的块大小
 
 ## 先定义一个简单的Transformer模型
 class Transformer(nn.Module):

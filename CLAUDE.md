@@ -76,7 +76,7 @@ Character-level Chinese GPT-like language model from scratch, trainable on RTX 4
 - `docs/experiment.md` — complete experimental archive (all runs, metrics, conclusions)
 - `docs/analysis_report.md` — 20-epoch multi-prompt benchmark analysis with charts
 
-Default hyperparameters: n_embd=256, n_heads=4, n_layers=8, block_size=256, batch_size=64, lr=3e-4, label_smoothing=0.1, warmup=500 steps. Attention uses PyTorch SDPA (Flash Attention).
+Default hyperparameters: n_embd=384, n_heads=6, n_layers=12, block_size=256, batch_size=64, lr=3e-4, label_smoothing=0.1, warmup=500 steps. Attention uses PyTorch SDPA (Flash Attention). Model: ~22.7M params.
 
 Training optimizations: AMP mixed precision, fused AdamW, TF32 matmul (`set_float32_matmul_precision('high')`), cuDNN benchmark, multi-worker data loading (num_workers=4, prefetch_factor=2).
 

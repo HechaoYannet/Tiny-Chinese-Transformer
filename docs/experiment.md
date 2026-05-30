@@ -6,10 +6,12 @@
 |---|---|
 | n_embd | 256 |
 | n_heads | 4 |
-| n_layers | 8 |
+| n_layers | 12 |
+| n_embd | 384 |
+| n_heads | 6 |
 | block_size | 256 |
 | batch_size | 64 |
-| 参数量 | 8.77M（BPE vocab=4000） |
+| 参数量 | ~22.7M（BPE vocab=4000） |
 | 硬件 | NVIDIA GeForce RTX 4060 Laptop GPU |
 | 环境 | conda tct, Python 3.13, PyTorch 2.12+cu132 |
 

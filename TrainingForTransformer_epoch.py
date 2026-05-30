@@ -111,9 +111,9 @@ def main():
     # ---------- 超参数 ----------
     block_size = 256
     batch_size = 64
-    n_embd = 256
-    n_heads = 4
-    n_layers = 8
+    n_embd = 384
+    n_heads = 6
+    n_layers = 12
     learning_rate = 3e-4
     val_split = 0.05               # 验证集比例
     target_epochs = args_cli.epochs  # 目标总轮数
