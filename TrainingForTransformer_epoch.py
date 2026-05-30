@@ -11,8 +11,10 @@ TrainingForTransformer_epoch.py
 """
 
 import argparse
+import json
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
 # ---------- 修正项目根目录 ----------
@@ -103,9 +105,10 @@ def evaluate(model, dataloader, criterion, device, max_batches=20):
 def main():
     parser = argparse.ArgumentParser(description="Train the Tiny Chinese Transformer.")
     parser.add_argument("--epochs", type=int, default=3, help="训练总轮数（从零训练时）或目标轮数（续训时）")
-    parser.add_argument("--resume", type=str, default=None, help="从指定 checkpoint 续训")
+    parser.add_argument("--resume", type=str, default=None, help="从指定 checkpoint 续训（路径或实验目录）")
     parser.add_argument("--start-epoch", type=int, default=0, help="续训时的起始 epoch（仅模型权重 checkpoint 需要手动指定）")
     parser.add_argument("--tokenizer", type=str, default=None, help="BPE tokenizer 模型路径；'bpe' 使用默认 tokenizer.model")
+    parser.add_argument("--exp-name", type=str, default=None, help="实验名称；留空则自动生成")
     args_cli = parser.parse_args()
 
     # ---------- 超参数 ----------
@@ -123,9 +126,16 @@ def main():
 
     # ---------- 路径准备 ----------
     data_dir = PROJECT_ROOT / "TrainingData"
-    # 保存目录放在 Transformers 目录下，便于 WSL/Windows 访问
-    save_dir = Path(__file__).resolve().parent / "checkpoints"
-    save_dir.mkdir(exist_ok=True)
+    # 实验目录：checkpoints/{exp_name}/
+    if args_cli.exp_name:
+        exp_name = args_cli.exp_name
+    else:
+        tok_tag = "bpe" if args_cli.tokenizer else "char"
+        exp_name = f"{tok_tag}_L{n_layers}_D{n_embd}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    save_dir = PROJECT_ROOT / "checkpoints" / exp_name
+    save_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Experiment: {exp_name}")
+    print(f"Save dir:   {save_dir}")
 
     if not data_dir.exists():
         raise FileNotFoundError(f"Folder '{data_dir}' not found! Please create it and add .txt files.")
@@ -351,7 +361,7 @@ def main():
             torch.cuda.reset_peak_memory_stats()
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
-                best_path = save_dir / "transformer_best.pth"
+                best_path = save_dir / "best.pth"
                 best_ckpt = {"model_state_dict": model.state_dict()}
                 if tokenizer_path:
                     best_ckpt["tokenizer_type"] = "bpe"
@@ -368,8 +378,8 @@ def main():
             print("  " + sample.replace("\n", "\n  "))
             print("  ==================\n")
 
-        # 保存完整 checkpoint（含优化器、调度器状态，支持续训）
-        full_ckpt_path = save_dir / f"transformer_epoch_{epoch:03d}.pth"
+        # 保存 epoch checkpoint（含优化器、调度器状态，支持续训）
+        epoch_ckpt_path = save_dir / f"epoch_{epoch:03d}.pth"
         ckpt_data = {
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
@@ -384,15 +394,36 @@ def main():
         if tokenizer_path:
             ckpt_data["tokenizer_path"] = tokenizer_path
             ckpt_data["tokenizer_type"] = "bpe"
-        torch.save(ckpt_data, full_ckpt_path)
-        print(f"  Checkpoint saved: {full_ckpt_path}")
+        torch.save(ckpt_data, epoch_ckpt_path)
+        print(f"  Checkpoint saved: {epoch_ckpt_path}")
 
         print()
 
     # ---------- 训练完成 ----------
-    final_path = save_dir / "transformer_model.pth"
-    torch.save(model.state_dict(), final_path)
+    final_path = save_dir / "final.pth"
+    final_ckpt = {"model_state_dict": model.state_dict()}
+    if tokenizer_path:
+        final_ckpt["tokenizer_type"] = "bpe"
+        final_ckpt["tokenizer_path"] = tokenizer_path
+    torch.save(final_ckpt, final_path)
     print(f"Training complete! Final model saved to {final_path}")
+
+    # 保存实验配置
+    config = {
+        "exp_name": exp_name,
+        "model": {"n_layers": n_layers, "n_embd": n_embd, "n_heads": n_heads, "block_size": block_size},
+        "training": {
+            "batch_size": batch_size, "epochs": target_epochs, "lr": learning_rate,
+            "label_smoothing": 0.1, "warmup_steps": warmup_steps,
+        },
+        "tokenizer": {"type": "bpe" if tokenizer_path else "char", "vocab_size": vocab_size},
+        "results": {"final_train_loss": avg_epoch_loss, "best_val_loss": best_val_loss, "params_M": count_parameters(model) / 1e6},
+    }
+    if tokenizer_path:
+        config["tokenizer"]["path"] = tokenizer_path
+    config_path = save_dir / "config.json"
+    config_path.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Config saved: {config_path}")
 
 
 if __name__ == "__main__":

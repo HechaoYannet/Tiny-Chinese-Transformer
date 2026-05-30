@@ -10,34 +10,30 @@ Use conda environment `tct` for all Python commands. Activate with `conda activa
 
 Training:
 ```bash
-# === 字符级（默认）===
-# 从零训练 3 epoch
-python TrainingForTransformer_epoch.py --epochs 3
-# 从 checkpoint 续训
-python TrainingForTransformer_epoch.py --epochs 10 --resume checkpoints/transformer_epoch_003.pth
-# 仅模型权重续训（需手动指定起始 epoch）
-python TrainingForTransformer_epoch.py --epochs 10 --resume checkpoints/transformer_model.pth --start-epoch 3
-
-# === BPE 训练 ===
+# === BPE 训练（12层384d，默认）===
 # 1. 先训练 BPE tokenizer（只需一次）
 python scripts/train_bpe_tokenizer.py --vocab_size 4000
-# 2. 用 BPE 训练模型
-python TrainingForTransformer_epoch.py --epochs 20 --tokenizer bpe
-# 3. 续训
-python TrainingForTransformer_epoch.py --epochs 30 --resume checkpoints/transformer_epoch_020.pth --tokenizer bpe
+# 2. 从零训练
+python TrainingForTransformer_epoch.py --epochs 20 --tokenizer bpe --exp-name my_experiment
+# 3. 续训（目录或单文件）
+python TrainingForTransformer_epoch.py --epochs 30 --resume checkpoints/my_experiment/epoch_020.pth --tokenizer bpe
+# 4. 字符级训练
+python TrainingForTransformer_epoch.py --epochs 10
+
+# Checkpoints 保存到 checkpoints/{exp_name}/:
+#   best.pth, epoch_NNN.pth, final.pth, config.json
 ```
 
 Inference:
 ```bash
-# 字符级
+# 自动检测最新实验
 python generate.py --prompt "今天" --max_new_tokens 300
-python generate.py --prompt "大学生活" --temperature 0.8 --top_k 40 --max_new_tokens 300
-python generate.py --interactive          # 交互模式，每次生成自动保存
-python generate.py --prompt "测试" --no-save  # 不保存到 experiment/
-
-# BPE（从 checkpoint 自动检测 tokenizer 类型）
-python generate.py --prompt "今天" --checkpoint checkpoints/transformer_best.pth
-python generate.py --prompt "在吗" --temperature 0.8 --checkpoint checkpoints/transformer_epoch_020.pth
+# 指定实验目录
+python generate.py --prompt "今天晚上" --checkpoint checkpoints/bpe_8layer_clean
+# 指定具体 checkpoint
+python generate.py --prompt "毕达哥拉斯" --checkpoint checkpoints/bpe_8layer_clean/epoch_010.pth
+# 交互模式
+python generate.py --interactive
 ```
 
 最佳推理参数：字符级 `--temperature 0.6 --top_k 40`；BPE `--temperature 0.8 --top_k 40`。
@@ -93,7 +89,7 @@ Generation produces Lu Xun-style prose with Wikipedia/essay influences. See `doc
 - **Char-level**: Vocab is NOT saved in checkpoints. `generate.py` rebuilds from `TrainingData/*.txt`. Same data must be present for inference.
 - **BPE**: Tokenizer model (`tokenizer.model`) must be present for inference. Path saved in checkpoint metadata. `generate.py` auto-detects BPE from checkpoint.
 - `generate.py` auto-detects model architecture (layers, embedding dim) from checkpoint weights. CLI `--n_layers`/`--n_embd` flags are fallbacks.
-- Checkpoints at `checkpoints/transformer_epoch_*.pth` are full training state (model+optimizer+scheduler+metadata+tokenizer). `transformer_best.pth` and `transformer_model.pth` are model weights only.
+- Checkpoints stored in `checkpoints/{exp_name}/`: `epoch_NNN.pth` (full state), `best.pth` (best val), `final.pth` (last epoch), `config.json` (hyperparameters).
 - Training data and checkpoints are gitignored.
 - `block_size=256` limits context window. BPE doubles effective context vs char-level at the same block_size.
 - EOS character is U+E000 (Private Use Area), auto-appended after each file during training. BPE learns this as a distinct token.

@@ -20,9 +20,12 @@ Thumbs.db
 TrainingData/*
 !TrainingData/README.md
 
-# Model checkpoints
+# Model checkpoints — keep metadata, ignore weights
 checkpoints/*
 !checkpoints/.gitkeep
+!checkpoints/README.md
+!checkpoints/*/
+!checkpoints/*/config.json
 
 # Weights
 *.pth

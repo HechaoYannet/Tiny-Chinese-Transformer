@@ -1,0 +1,9 @@
+{
+    "exp": "011",
+    "description": "BPE clean literature, 12 layers 384d (minimal validation)",
+    "model": { "n_layers": 12, "n_embd": 384, "n_heads": 6, "block_size": 256 },
+    "tokenizer": { "type": "bpe", "vocab_size": 4000, "model": "tokenizer.model" },
+    "training": { "batch_size": 64, "epochs": 1, "lr": 3e-4, "label_smoothing": 0.1 },
+    "data": { "files": 82, "chars": 93000, "sources": ["wiki_50", "luxun_18", "essays_14"] },
+    "results": { "best_val_loss": 1.4186, "best_epoch": 1, "params": 24470000 }
+}

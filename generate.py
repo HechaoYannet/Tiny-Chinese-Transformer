@@ -53,7 +53,7 @@ DEFAULT_N_LAYERS = 4
 DEFAULT_N_EMBD = 256
 
 DEFAULT_DATA_DIR = PROJECT_ROOT / "TrainingData"
-DEFAULT_CHECKPOINT = PROJECT_ROOT / "checkpoints" / "transformer_best.pth"
+DEFAULT_CHECKPOINT = PROJECT_ROOT / "checkpoints"  # auto-detect from latest experiment
 EXPERIMENT_DIR = PROJECT_ROOT / "experiment"
 TOKENIZER_MODEL = PROJECT_ROOT / "tokenizer.model"
 
@@ -103,16 +103,36 @@ def clean_state_dict(state_dict):
     return cleaned
 
 
-def load_model(args, vocab_size, device):
+def resolve_checkpoint(checkpoint_arg):
+    """解析 checkpoint 路径：目录→best.pth，文件→直接使用，默认→最新实验。"""
+    if checkpoint_arg.is_dir():
+        best = checkpoint_arg / "best.pth"
+        if best.exists():
+            return best
+        # 尝试找最新的 epoch
+        epochs = sorted(checkpoint_arg.glob("epoch_*.pth"))
+        if epochs:
+            return epochs[-1]
+        raise FileNotFoundError(f"No checkpoint found in: {checkpoint_arg}")
+    if checkpoint_arg.exists():
+        return checkpoint_arg
+    # 默认：找 checkpoints 下最新实验目录
+    exp_dirs = sorted([d for d in PROJECT_ROOT.glob("checkpoints/*/") if d.is_dir()], reverse=True)
+    for exp_dir in exp_dirs:
+        best = exp_dir / "best.pth"
+        if best.exists():
+            print(f"Auto-detected checkpoint: {best}")
+            return best
+    raise FileNotFoundError(f"No checkpoint found at: {checkpoint_arg}")
+
+
+def load_model(checkpoint_path, args, vocab_size, device):
     """创建模型并加载 checkpoint——架构参数和 tokenizer 从 checkpoint 自动推断。
 
     Returns:
         (model, tokenizer_info) where tokenizer_info is dict or None for char-level.
     """
-    if not args.checkpoint.exists():
-        raise FileNotFoundError(f"Checkpoint not found: {args.checkpoint}")
-
-    checkpoint = torch.load(args.checkpoint, map_location=device)
+    checkpoint = torch.load(checkpoint_path, map_location=device)
     metadata = checkpoint if isinstance(checkpoint, dict) else {}
 
     if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
@@ -211,7 +231,7 @@ def generate_text(model, device, prompt, char_to_idx, idx_to_char,
     return output.replace(EOS_CHAR, "")
 
 
-def save_generation(prompt, generated, args):
+def save_generation(prompt, generated, args, ckpt_name):
     """将生成结果保存到 experiment 目录。"""
     EXPERIMENT_DIR.mkdir(exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -219,7 +239,7 @@ def save_generation(prompt, generated, args):
     filename = f"{timestamp}_{safe_prompt}.txt"
     filepath = EXPERIMENT_DIR / filename
 
-    checkpoint_name = args.checkpoint.name if args.checkpoint else "unknown"
+    checkpoint_name = ckpt_name
     content = (
         f"# Generation Record\n"
         f"# Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
@@ -245,13 +265,16 @@ def main():
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+    # ── 解析 checkpoint 路径 ───────────────────────────────────────
+    checkpoint_path = resolve_checkpoint(args.checkpoint)
+
     # ── 判断 tokenizer 类型 ──────────────────────────────────────────
     bpe_sp = None
     eos_id = -1
     char_to_idx = None
 
     # 先从 checkpoint 读取 metadata 判断 tokenizer 类型
-    ckpt_raw = torch.load(args.checkpoint, map_location="cpu")
+    ckpt_raw = torch.load(checkpoint_path, map_location="cpu")
     ckpt_metadata = ckpt_raw if isinstance(ckpt_raw, dict) else {}
     use_bpe = (ckpt_metadata.get("tokenizer_type") == "bpe")
 
@@ -274,10 +297,10 @@ def main():
         eos_id = char_to_idx.get(EOS_CHAR, -1)
         print(f"Tokenizer: char-level, vocab: {vocab_size}")
 
-    model, tokenizer_info = load_model(args, vocab_size, device)
+    model, tokenizer_info = load_model(checkpoint_path, args, vocab_size, device)
 
     print(f"Device: {device}")
-    print(f"Checkpoint: {args.checkpoint}")
+    print(f"Checkpoint: {checkpoint_path}")
     print(f"Vocab size: {vocab_size}")
 
     if args.interactive:
@@ -308,7 +331,7 @@ def main():
             print("=" * 60)
             print(generated)
             if not args.no_save:
-                save_generation(prompt, generated, args)
+                save_generation(prompt, generated, args, checkpoint_path.name)
         return
 
     if args.prompt is None:
