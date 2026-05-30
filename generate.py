@@ -38,7 +38,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from DataLoader import TextDataset, build_vocab, EOS_CHAR
+from DataLoader import (
+    TextDataset, build_vocab, EOS_CHAR,
+    load_bpe_tokenizer, encode_bpe, decode_bpe,
+)
 from model import Transformer
 
 
@@ -71,6 +74,7 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=None, help="随机种子；设置后可复现同样的生成结果。")
     parser.add_argument("--interactive", action="store_true", help="进入连续交互模式，可以反复输入 prompt。")
     parser.add_argument("--no-save", action="store_true", help="不保存生成结果到 experiment 目录。")
+    parser.add_argument("--tokenizer", type=str, default=None, help="BPE tokenizer 模型路径；'bpe' 使用默认，留空自动从 checkpoint 检测")
     return parser.parse_args()
 
 
@@ -100,11 +104,16 @@ def clean_state_dict(state_dict):
 
 
 def load_model(args, vocab_size, device):
-    """创建模型并加载 checkpoint——架构参数从 checkpoint 自动推断。"""
+    """创建模型并加载 checkpoint——架构参数和 tokenizer 从 checkpoint 自动推断。
+
+    Returns:
+        (model, tokenizer_info) where tokenizer_info is dict or None for char-level.
+    """
     if not args.checkpoint.exists():
         raise FileNotFoundError(f"Checkpoint not found: {args.checkpoint}")
 
     checkpoint = torch.load(args.checkpoint, map_location=device)
+    metadata = checkpoint if isinstance(checkpoint, dict) else {}
 
     if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
         state_dict = checkpoint["model_state_dict"]
@@ -116,9 +125,6 @@ def load_model(args, vocab_size, device):
     ckpt_vocab_size = state_dict["token_embedding.weight"].shape[0]
     ckpt_n_embd = state_dict["token_embedding.weight"].shape[1]
     ckpt_n_layers = len([k for k in state_dict if k.startswith("layers.") and k.endswith(".ln1.weight")])
-    # n_heads 从 out_proj 推断: out_proj shape = (n_embd, n_heads * head_dim) = (n_embd, n_embd)
-    # 从第一个 attention 层的 qkv weight 推断: shape = (3*n_embd, n_embd), 无法直接推 n_heads
-    # 保守：用 args 中的 n_heads 或默认值
     ckpt_n_heads = args.n_heads
 
     if ckpt_vocab_size != vocab_size:
@@ -137,8 +143,14 @@ def load_model(args, vocab_size, device):
 
     model.load_state_dict(state_dict)
     model.eval()
-    print(f"Model: {ckpt_n_layers} layers, {ckpt_n_embd}d, {ckpt_n_heads} heads, {ckpt_vocab_size} vocab")
-    return model
+
+    tokenizer_info = None
+    if metadata.get("tokenizer_type") == "bpe":
+        tokenizer_info = {"type": "bpe", "path": metadata.get("tokenizer_path")}
+
+    tokenizer_tag = "BPE" if tokenizer_info else "char"
+    print(f"Model: {ckpt_n_layers} layers, {ckpt_n_embd}d, {ckpt_n_heads} heads, {ckpt_vocab_size} vocab ({tokenizer_tag})")
+    return model, tokenizer_info
 
 
 def encode_prompt(prompt, char_to_idx):
@@ -171,11 +183,16 @@ def sample_next_id(logits, temperature, top_k):
 
 
 @torch.no_grad()
-def generate_text(model, device, prompt, char_to_idx, idx_to_char, max_new_tokens, temperature, top_k):
-    """自回归生成文本，检测 EOS 停止。"""
-    ids = encode_prompt(prompt, char_to_idx)
+def generate_text(model, device, prompt, char_to_idx, idx_to_char,
+                  max_new_tokens, temperature, top_k,
+                  bpe_sp=None, eos_id=-1):
+    """自回归生成文本，检测 EOS 停止。支持字符级和 BPE 两种模式。"""
+    # Encode prompt
+    if bpe_sp is not None:
+        ids = encode_bpe(bpe_sp, prompt)
+    else:
+        ids = encode_prompt(prompt, char_to_idx)
     idx = torch.tensor([ids], dtype=torch.long, device=device)
-    eos_id = char_to_idx.get(EOS_CHAR, -1)
 
     for _ in range(max_new_tokens):
         idx_cond = idx[:, -DEFAULT_BLOCK_SIZE:]
@@ -186,7 +203,11 @@ def generate_text(model, device, prompt, char_to_idx, idx_to_char, max_new_token
         if next_id.item() == eos_id:
             break
 
-    output = "".join(idx_to_char.get(int(i), "") for i in idx[0].tolist())
+    # Decode
+    if bpe_sp is not None:
+        output = decode_bpe(bpe_sp, idx[0].tolist())
+    else:
+        output = "".join(idx_to_char.get(int(i), "") for i in idx[0].tolist())
     return output.replace(EOS_CHAR, "")
 
 
@@ -224,13 +245,40 @@ def main():
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    text = read_training_text(args.data_dir)
-    vocab, char_to_idx, idx_to_char = build_vocab(text)
-    model = load_model(args, len(vocab), device)
+    # ── 判断 tokenizer 类型 ──────────────────────────────────────────
+    bpe_sp = None
+    eos_id = -1
+    char_to_idx = None
+
+    # 先从 checkpoint 读取 metadata 判断 tokenizer 类型
+    ckpt_raw = torch.load(args.checkpoint, map_location="cpu")
+    ckpt_metadata = ckpt_raw if isinstance(ckpt_raw, dict) else {}
+    use_bpe = (ckpt_metadata.get("tokenizer_type") == "bpe")
+
+    if args.tokenizer == "bpe" or (args.tokenizer is None and use_bpe):
+        # 确定 tokenizer 路径
+        if args.tokenizer == "bpe" or not ckpt_metadata.get("tokenizer_path"):
+            tok_path = PROJECT_ROOT / "tokenizer.model"
+        else:
+            tok_path = Path(ckpt_metadata["tokenizer_path"])
+        if not tok_path.exists():
+            raise FileNotFoundError(f"Tokenizer not found: {tok_path}")
+        bpe_sp, eos_id = load_bpe_tokenizer(str(tok_path))
+        vocab_size = bpe_sp.GetPieceSize()
+        idx_to_char = None
+        print(f"Tokenizer: BPE ({tok_path}), vocab: {vocab_size}")
+    else:
+        text = read_training_text(args.data_dir)
+        vocab, char_to_idx, idx_to_char = build_vocab(text)
+        vocab_size = len(vocab)
+        eos_id = char_to_idx.get(EOS_CHAR, -1)
+        print(f"Tokenizer: char-level, vocab: {vocab_size}")
+
+    model, tokenizer_info = load_model(args, vocab_size, device)
 
     print(f"Device: {device}")
     print(f"Checkpoint: {args.checkpoint}")
-    print(f"Vocab size: {len(vocab)}")
+    print(f"Vocab size: {vocab_size}")
 
     if args.interactive:
         print("Interactive mode. 输入空行或 Ctrl-D 退出。")
@@ -253,6 +301,8 @@ def main():
                 max_new_tokens=args.max_new_tokens,
                 temperature=args.temperature,
                 top_k=args.top_k,
+                bpe_sp=bpe_sp,
+                eos_id=eos_id,
             )
 
             print("=" * 60)
@@ -275,6 +325,8 @@ def main():
         max_new_tokens=args.max_new_tokens,
         temperature=args.temperature,
         top_k=args.top_k,
+        bpe_sp=bpe_sp,
+        eos_id=eos_id,
     )
 
     print(f"Prompt: {args.prompt}")

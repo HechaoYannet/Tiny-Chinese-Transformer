@@ -1,9 +1,40 @@
-"""Character-level dataset for Transformer language model training."""
+"""Dataset and tokenization for Transformer language model training.
+
+Supports both character-level (default) and BPE tokenization via sentencepiece.
+"""
 
 import torch
 from torch.utils.data import Dataset, DataLoader
 
 EOS_CHAR = ''  # Unicode Private Use Area — 文档结束标记
+
+
+# ─── BPE tokenizer support ───────────────────────────────────────────────────
+
+def load_bpe_tokenizer(model_path):
+    """Load a sentencepiece BPE model. Returns (sp, eos_id)."""
+    import sentencepiece as spm
+    sp = spm.SentencePieceProcessor()
+    sp.Load(str(model_path))
+    eos_id = sp.PieceToId(EOS_CHAR)
+    if eos_id == sp.unk_id():
+        # Fallback: try encoding EOS_CHAR as IDs and take the first token
+        ids = sp.EncodeAsIds(EOS_CHAR)
+        eos_id = ids[0] if ids else sp.unk_id()
+    return sp, eos_id
+
+
+def encode_bpe(sp, text):
+    """Encode text to BPE token ID list."""
+    return sp.EncodeAsIds(text)
+
+
+def decode_bpe(sp, ids):
+    """Decode BPE token ID list back to text."""
+    return sp.DecodeIds(ids)
+
+
+# ─── Character-level tokenization ────────────────────────────────────────────
 
 
 class TextDataset(Dataset):

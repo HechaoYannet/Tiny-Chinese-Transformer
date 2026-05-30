@@ -25,7 +25,10 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, random_split
 
 from model import Transformer, TransformerLM
-from DataLoader import TextDataset, build_vocab, encode_text, EOS_CHAR
+from DataLoader import (
+    TextDataset, build_vocab, encode_text, EOS_CHAR,
+    load_bpe_tokenizer, encode_bpe, decode_bpe,
+)
 
 try:
     from tqdm.auto import tqdm
@@ -41,11 +44,16 @@ def count_parameters(model):
 
 
 @torch.no_grad()
-def generate_sample(model, block_size, device, idx_to_char, char_to_idx, prompt="今天", max_new_tokens=120):
-    """从给定 prompt 出发，用模型生成一段文本"""
+def generate_sample(model, block_size, device, idx_to_char, char_to_idx,
+                    prompt="今天", max_new_tokens=120, bpe_sp=None, eos_id=-1):
+    """从给定 prompt 出发，用模型生成一段文本。支持字符级和 BPE 两种模式。"""
     model.eval()
 
-    ids = [char_to_idx[ch] for ch in prompt if ch in char_to_idx]
+    # Encode prompt
+    if bpe_sp is not None:
+        ids = encode_bpe(bpe_sp, prompt)
+    else:
+        ids = [char_to_idx[ch] for ch in prompt if ch in char_to_idx]
     if not ids:
         ids = [0]
 
@@ -58,8 +66,14 @@ def generate_sample(model, block_size, device, idx_to_char, char_to_idx, prompt=
         probs = torch.softmax(logits, dim=-1)
         next_id = torch.multinomial(probs, num_samples=1)
         idx = torch.cat([idx, next_id], dim=1)
+        if next_id.item() == eos_id:
+            break
 
-    text = "".join(idx_to_char.get(int(i), "") for i in idx[0].tolist())
+    # Decode
+    if bpe_sp is not None:
+        text = decode_bpe(bpe_sp, idx[0].tolist())
+    else:
+        text = "".join(idx_to_char.get(int(i), "") for i in idx[0].tolist())
     model.train()
     return text
 
@@ -91,11 +105,12 @@ def main():
     parser.add_argument("--epochs", type=int, default=3, help="训练总轮数（从零训练时）或目标轮数（续训时）")
     parser.add_argument("--resume", type=str, default=None, help="从指定 checkpoint 续训")
     parser.add_argument("--start-epoch", type=int, default=0, help="续训时的起始 epoch（仅模型权重 checkpoint 需要手动指定）")
+    parser.add_argument("--tokenizer", type=str, default=None, help="BPE tokenizer 模型路径；'bpe' 使用默认 tokenizer.model")
     args_cli = parser.parse_args()
 
     # ---------- 超参数 ----------
     block_size = 256
-    batch_size = 32
+    batch_size = 64
     n_embd = 256
     n_heads = 4
     n_layers = 8
@@ -131,17 +146,41 @@ def main():
         all_text += p.read_text(encoding="utf-8") + "\n" + EOS_CHAR
     print(f"Total text length: {len(all_text)} characters (including EOS markers)")
 
-    # 构建字符级词表
-    vocab, char_to_idx, idx_to_char = build_vocab(all_text)
-    vocab_size = len(vocab)
-    all_ids = encode_text(all_text, char_to_idx)
-    print(f"Vocab size: {vocab_size}, tokens: {len(all_ids)}")
+    # ── 词表构建（字符级 or BPE）──────────────────────────────────────
+    tokenizer_path = None
+    bpe_sp = None
+
+    if args_cli.tokenizer:
+        if args_cli.tokenizer == "bpe":
+            tokenizer_path = str(PROJECT_ROOT / "tokenizer.model")
+        else:
+            tokenizer_path = args_cli.tokenizer
+        if not Path(tokenizer_path).exists():
+            raise FileNotFoundError(f"Tokenizer not found: {tokenizer_path}")
+
+        bpe_sp, eos_id = load_bpe_tokenizer(tokenizer_path)
+        vocab_size = bpe_sp.GetPieceSize()
+        all_ids = encode_bpe(bpe_sp, all_text)
+        char_to_idx = None  # BPE 不使用字符级映射
+        idx_to_char = None
+        print(f"Tokenizer: BPE ({tokenizer_path}), vocab: {vocab_size}, tokens: {len(all_ids)}")
+        compression = len(all_text) / max(len(all_ids), 1)
+        print(f"Compression ratio: {compression:.1f}x")
+    else:
+        vocab, char_to_idx, idx_to_char = build_vocab(all_text)
+        vocab_size = len(vocab)
+        all_ids = encode_text(all_text, char_to_idx)
+        eos_id = char_to_idx.get(EOS_CHAR, -1)
+        print(f"Tokenizer: char-level, vocab: {vocab_size}, tokens: {len(all_ids)}")
 
     # ---------- 设备 ----------
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}")
     if device.type == "cuda":
         print(f"GPU: {torch.cuda.get_device_name(0)}")
+        # 训练性能优化
+        torch.set_float32_matmul_precision('high')  # TF32 加速 matmul（Ada Lovelace 支持）
+        torch.backends.cudnn.benchmark = True        # cuDNN 自动调优（固定输入尺寸）
 
     # ---------- 数据集 & DataLoader ----------
     full_dataset = TextDataset(all_ids, block_size)
@@ -159,15 +198,16 @@ def main():
         train_dataset,
         batch_size=batch_size,
         shuffle=True,
-        num_workers=2,
+        num_workers=4,
         pin_memory=(device.type == "cuda"),
+        prefetch_factor=2,
         drop_last=True,
     )
     val_loader = DataLoader(
         val_dataset,
         batch_size=batch_size,
         shuffle=False,
-        num_workers=1,
+        num_workers=2,
         pin_memory=(device.type == "cuda"),
         drop_last=True,
     )
@@ -186,7 +226,8 @@ def main():
 
     # ---------- 优化器 & 调度器 & 损失函数 ----------
     total_steps = total_steps_per_epoch * target_epochs
-    optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.1)
+    optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.1,
+                            fused=(device.type == "cuda"))
 
     # LR Warmup + CosineAnnealing
     warmup_steps = min(500, total_steps // 10)
@@ -316,14 +357,16 @@ def main():
 
         # 定期生成样本
         if epoch % sample_epochs == 0:
-            sample = generate_sample(model, block_size, device, idx_to_char, char_to_idx, prompt="今天", max_new_tokens=120)
+            sample = generate_sample(model, block_size, device, idx_to_char, char_to_idx,
+                                     prompt="今天", max_new_tokens=120,
+                                     bpe_sp=bpe_sp, eos_id=eos_id)
             print("\n  ===== sample =====")
             print("  " + sample.replace("\n", "\n  "))
             print("  ==================\n")
 
         # 保存完整 checkpoint（含优化器、调度器状态，支持续训）
         full_ckpt_path = save_dir / f"transformer_epoch_{epoch:03d}.pth"
-        torch.save({
+        ckpt_data = {
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
             "scheduler_state_dict": scheduler.state_dict(),
@@ -332,7 +375,12 @@ def main():
             "best_val_loss": best_val_loss,
             "vocab_size": vocab_size,
             "target_epochs": target_epochs,
-        }, full_ckpt_path)
+            "block_size": block_size,
+        }
+        if tokenizer_path:
+            ckpt_data["tokenizer_path"] = tokenizer_path
+            ckpt_data["tokenizer_type"] = "bpe"
+        torch.save(ckpt_data, full_ckpt_path)
         print(f"  Checkpoint saved: {full_ckpt_path}")
 
         print()
