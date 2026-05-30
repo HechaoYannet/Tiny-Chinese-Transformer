@@ -37,24 +37,20 @@ Character-level Chinese GPT-like language model from scratch, trainable on RTX 4
 **Data flow:**
 1. Raw `.txt` files in `TrainingData/` → merged, sorted to build character vocab
 2. `TextDataset` (DataLoader.py) converts text to token ID sequences; each sample is `block_size` input chars → targets shifted right by 1
-3. `Transformer` (TransformsFor4060.py): token embedding + learned position embedding → N× TransformerBlock (pre-norm, GELU FFN) → LayerNorm → linear head
+3. `Transformer` (model.py): token embedding + learned position embedding → N× TransformerBlock (pre-norm, GELU FFN) → LayerNorm → linear head
 4. Training: CrossEntropyLoss(label_smoothing=0.1) + AdamW + LR warmup + cosine annealing + AMP mixed precision + gradient clipping
 5. Generation: autoregressive, stops on EOS token (U+E000)
 
 **Key files:**
+- `model.py` — full model: TokenEmbedding, PositionalEncoding, MultiHeadSelfAttention (Flash Attention via SDPA), FeedForward(GELU), TransformerBlock (pre-norm), TransformerLM, Transformer
 - `DataLoader.py` — `TextDataset` + shared `EOS_CHAR` constant + `build_vocab`/`encode_text` helpers
-- `TransformsFor4060.py` — full model: TokenEmbedding, PositionalEncoding, MultiHeadSelfAttention (Flash Attention via SDPA), FeedForward(GELU), TransformerBlock (pre-norm), TransformerLM, Transformer
 - `TrainingForTransformer_epoch.py` — main training script with AMP, label smoothing, LR warmup+cosine annealing, resume support, VRAM monitoring, full checkpoint saves
 - `generate.py` — inference with EOS stopping, temperature/top-k sampling, auto architecture detection from checkpoint, interactive mode, auto-save to `experiment/`
-- `process_groupchat.py` — WeChat group chat CSV → anonymized training `.txt` files
-- `process_wechat.py` — WeChat personal chat CSV → anonymized training `.txt` files
-- `experiment.md` — complete experimental archive (all runs, metrics, conclusions)
+- `scripts/process_groupchat.py` — WeChat group chat CSV → anonymized training `.txt` files
+- `scripts/process_wechat.py` — WeChat personal chat CSV → anonymized training `.txt` files
+- `scripts/analyze_checkpoints.py` — automated checkpoint testing + chart generation
+- `docs/experiment.md` — complete experimental archive (all runs, metrics, conclusions)
 - `docs/analysis_report.md` — 20-epoch multi-prompt benchmark analysis with charts
-- `docs/analyze_checkpoints.py` — automated checkpoint testing + chart generation
-
-**Training scripts (historical):**
-- `TrainingForTransformer.py` — earliest version (max_iters = full dataloader passes, very slow)
-- `TrainingForTransformer_progress.py` — tqdm, per-step iteration, periodic sampling
 
 Default hyperparameters: n_embd=256, n_heads=4, n_layers=8, block_size=256, batch_size=32, lr=3e-4, label_smoothing=0.1, warmup=500 steps. Attention uses PyTorch SDPA (Flash Attention).
 
@@ -62,9 +58,9 @@ Default hyperparameters: n_embd=256, n_heads=4, n_layers=8, block_size=256, batc
 
 Training data: ~675K chars, 348 files (group chat + personal chat + Wikipedia + Lu Xun short stories). Vocab size: 4648 chars. Model: 8.77M params. VRAM: 223MB steady, 1231MB peak.
 
-WeChat data processing scripts (`process_groupchat.py`, `process_wechat.py`) convert CSV exports to anonymized training `.txt` files.
+WeChat data processing scripts (`scripts/process_groupchat.py`, `scripts/process_wechat.py`) convert CSV exports to anonymized training `.txt` files.
 
-Generation at temperature=0.6 produces coherent Lu Xun-style prose; at 0.8-0.9 produces realistic group-chat dialog. EOS stops generation. See `experiment.md` and `docs/analysis_report.md` for full history.
+Generation at temperature=0.6 produces coherent Lu Xun-style prose; at 0.8-0.9 produces realistic group-chat dialog. EOS stops generation. See `docs/experiment.md` and `docs/analysis_report.md` for full history.
 
 ## Important constraints
 

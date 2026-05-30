@@ -3,8 +3,9 @@ import csv, re, shutil
 from pathlib import Path
 from collections import defaultdict
 
-CSV_PATH = Path(r"E:\PythonProject\Tiny-Chinese-Transformer\TrainingData\hyt叉手大喊不要—东22(45660022601@chatroom)\hyt叉手大喊不要—东22.csv")
-OUTPUT_DIR = Path(r"E:\PythonProject\Tiny-Chinese-Transformer\TrainingData")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CSV_PATH = PROJECT_ROOT / "TrainingData" / "hyt叉手大喊不要—东22(45660022601@chatroom)" / "hyt叉手大喊不要—东22.csv"
+OUTPUT_DIR = PROJECT_ROOT / "TrainingData"
 
 # 判断是否为中文实名（2-3字、常见姓氏模式）
 def is_real_name(name):

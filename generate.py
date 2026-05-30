@@ -39,7 +39,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from DataLoader import TextDataset, build_vocab, EOS_CHAR
-from TransformsFor4060 import Transformer
+from model import Transformer
 
 
 # 这些默认超参数必须和 TrainingForTransformer_epoch.py 训练时保持一致。

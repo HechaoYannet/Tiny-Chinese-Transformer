@@ -35,25 +35,23 @@ Tiny-Chinese-Transformer/
 ├── LICENSE
 ├── requirements.txt
 ├── .gitignore
-├── __init__.py
+├── model.py
 ├── DataLoader.py
-├── TransformsFor4060.py
-├── TrainingForTransformer.py
-├── TrainingForTransformer_progress.py
 ├── TrainingForTransformer_epoch.py
 ├── generate.py
-├── process_groupchat.py
-├── process_wechat.py
-├── experiment.md
+├── scripts/
+│   ├── process_groupchat.py
+│   ├── process_wechat.py
+│   └── analyze_checkpoints.py
+├── docs/
+│   ├── experiment.md
+│   ├── analysis_report.md
+│   ├── data_distribution.png
+│   └── loss_curves.png
 ├── TrainingData/
 │   └── README.md
-├── checkpoints/
-│   └── README.md
-└── docs/
-    ├── analysis_report.md
-    ├── analyze_checkpoints.py
-    ├── data_distribution.png
-    └── loss_curves.png
+└── checkpoints/
+    └── .gitkeep
 ```
 
 其中，`TrainingData/` 用于存放训练文本，`checkpoints/` 用于保存训练得到的模型权重。
@@ -97,9 +95,9 @@ class TextDataset(Dataset):
 
 ---
 
-## 2. `TransformsFor4060.py`
+## 2. `model.py`
 
-`TransformsFor4060.py` 是模型结构文件，定义了小型 Transformer 语言模型的主体。
+`model.py` 是模型结构文件，定义了小型 Transformer 语言模型的主体。
 
 其中包括：
 
@@ -140,57 +138,11 @@ learning_rate = 3e-4
 
 ## 训练脚本说明
 
-本项目保留了三个版本的训练脚本，代表项目逐步改进的过程。
+项目的早期训练脚本（`TrainingForTransformer.py`、`TrainingForTransformer_progress.py`）已完成使命，可在 git 历史中查看。
 
 ---
 
-## 3. `TrainingForTransformer.py`
-
-这是最早期的训练版本，主要用于验证整个训练流程是否能跑通。
-
-它完成的事情包括：
-
-1. 从 `TrainingData/` 文件夹读取所有 `.txt` 文件；
-2. 合并训练文本；
-3. 构建 `TextDataset` 和 `DataLoader`；
-4. 初始化 Transformer 模型；
-5. 使用 AdamW 和 CrossEntropyLoss 进行训练；
-6. 训练结束后保存模型权重。
-
-运行方式：
-
-```bash
-python TrainingForTransformer.py
-```
-
-注意：这个版本中 `max_iters` 实际上控制的是完整 dataloader 训练轮次，而不是单个 batch step。因此如果训练文本较长，训练时间会非常久。这个版本主要作为早期实验记录保留，不推荐作为最终训练入口。
-
----
-
-## 4. `TrainingForTransformer_progress.py`
-
-这是第二版训练脚本，在第一版基础上加入了更清晰的训练进度显示和定期采样。
-
-相比第一版，它主要改进了：
-
-1. 修正项目根目录导入问题；
-2. 使用 `tqdm` 显示训练进度条；
-3. 按真实 step 控制训练，而不是误把完整 epoch 当作一次迭代；
-4. 定期生成样本文本，方便观察模型训练效果；
-5. 定期保存 checkpoint；
-6. 增加梯度裁剪，提升训练稳定性。
-
-运行方式：
-
-```bash
-python TrainingForTransformer.py_progress
-```
-
-这个版本适合观察模型在训练过程中的变化，比如 loss 下降和生成文本逐渐从乱码变得通顺。
-
----
-
-## 5. `TrainingForTransformer_epoch.py`
+## 3. `TrainingForTransformer_epoch.py`
 
 这是当前推荐使用的训练版本。
 
@@ -219,7 +171,7 @@ python TrainingForTransformer_epoch.py
 
 ---
 
-## 6. `generate.py`
+## 4. `generate.py`
 
 `generate.py` 是独立的推理脚本，用于加载训练好的模型并生成文本。
 

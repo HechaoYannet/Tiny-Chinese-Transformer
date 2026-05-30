@@ -34,6 +34,8 @@
 
 **分析**: 最大收敛发生在 epoch 1→2（loss 从 1.92 降至 1.37，降幅 28.5%）。epoch 5 后进入平稳下降期，epoch 15 后 val loss 出现轻微回升，表明开始过拟合。**推荐**: 日常使用 epoch 5-8 的 checkpoint，性价比最高。
 
+![Loss 曲线](loss_curves.png)
+
 ---
 
 ## 2. 多 Prompt × 多 Checkpoint 生成测试
@@ -362,6 +364,8 @@
 - 鲁迅文本（4.8万字，占 7%）在文学 prompt 下仍可见，但权重被稀释
 - 维基文本（6.5万字，占 10%）在高熵 prompt 下偶尔出现
 
+![数据分布](data_distribution.png)
+
 ### 3.2 最优 epoch 选择
 - **epoch 1**: 欠拟合，输出大量随机碎片
 - **epoch 2-5**: 快速收敛，生成质量跳跃提升
@@ -398,4 +402,4 @@
 | VRAM 稳态 | 223 MB |
 | VRAM 峰值 | 1231 MB |
 
-*报告由 docs/analyze_checkpoints.py 自动生成*
+*报告由 scripts/analyze_checkpoints.py 自动生成*

@@ -24,7 +24,7 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader, random_split
 
-from TransformsFor4060 import Transformer, TransformerLM
+from model import Transformer, TransformerLM
 from DataLoader import TextDataset, build_vocab, encode_text, EOS_CHAR
 
 try:

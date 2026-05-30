@@ -20,26 +20,20 @@ Thumbs.db
 TrainingData/*
 !TrainingData/README.md
 
-Transformers/TrainingData/*
-!Transformers/TrainingData/README.md
-
 # Model checkpoints
 checkpoints/*
-!checkpoints/README.md
+!checkpoints/.gitkeep
 
-Transformers/checkpoints/*
-!Transformers/checkpoints/README.md
-
+# Weights
 *.pth
 *.pt
 *.ckpt
 
-# Windows metadata
-*.Zone.Identifier
-
 # Experiment outputs
 experiment/*
-!experiment/README.md
+
+# Windows metadata
+*.Zone.Identifier
 
 # Logs
 *.log

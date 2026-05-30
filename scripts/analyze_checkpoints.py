@@ -3,11 +3,11 @@ import sys, json, re, subprocess
 from pathlib import Path
 from datetime import datetime
 
-PROJECT = Path(r"E:\PythonProject\Tiny-Chinese-Transformer")
+PROJECT = Path(__file__).resolve().parent.parent
 CHECKPOINTS = PROJECT / "checkpoints"
 DOCS = PROJECT / "docs"
-PYTHON = r"D:\ProgramData\anaconda3\envs\tct\python.exe"
-GEN_SCRIPT = str(PROJECT / "generate.py")
+PYTHON = sys.executable
+GENERATE_SCRIPT = str(PROJECT / "generate.py")
 
 # 测试的 checkpoint（选择关键 epoch）
 EPOCHS = [1, 2, 5, 8, 10, 12, 15, 18, 20]
@@ -40,7 +40,7 @@ def test_prompt(checkpoint, prompt, temp=0.8, max_tokens=200):
         return None
     try:
         result = subprocess.run(
-            [PYTHON, GEN_SCRIPT, "--prompt", prompt,
+            [PYTHON, GENERATE_SCRIPT, "--prompt", prompt,
              "--checkpoint", str(ckpt_path),
              "--max_new_tokens", str(max_tokens),
              "--temperature", str(temp), "--top_k", "40", "--no-save"],
@@ -142,7 +142,7 @@ def build_report():
     lines.append("| VRAM 稳态 | 223 MB |\n")
     lines.append("| VRAM 峰值 | 1231 MB |\n\n")
 
-    lines.append("*报告由 docs/analyze_checkpoints.py 自动生成*\n")
+    lines.append("*报告由 scripts/analyze_checkpoints.py 自动生成*\n")
 
     report_path = DOCS / "analysis_report.md"
     report_path.write_text("".join(lines), encoding="utf-8")

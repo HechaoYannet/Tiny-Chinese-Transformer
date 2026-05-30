@@ -1,11 +1,13 @@
 """微信 CSV → 训练用 TXT 片段"""
 import csv
 import re
+import shutil
 from pathlib import Path
 from collections import defaultdict
 
-CSV_DIR = Path(r"E:\PythonProject\Tiny-Chinese-Transformer\TrainingData\李欣泽(wxid_wrs6r00r057m22)")
-OUTPUT_DIR = Path(r"E:\PythonProject\Tiny-Chinese-Transformer\TrainingData")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CSV_DIR = PROJECT_ROOT / "TrainingData" / "李欣泽(wxid_wrs6r00r057m22)"
+OUTPUT_DIR = PROJECT_ROOT / "TrainingData"
 
 # 发件人匿名映射
 ANON_MAP = {}
@@ -61,7 +63,6 @@ for day, lines in sorted(all_texts.items()):
     file_count += 1
 
 # 删除 CSV 目录
-import shutil
 shutil.rmtree(CSV_DIR, ignore_errors=True)
 
 print(f"完成: {file_count} 个文件, {total_chars} 字符")
